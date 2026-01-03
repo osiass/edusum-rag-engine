@@ -1,84 +1,72 @@
-# EduSum RAG Kutuphanesi
+# EduSum RAG Kütüphanesi (Deep Retrieval Engine)
 
-> **Egitim Icerikleri icin Gelismis Erişim Artırılmış Üretim (RAG)**
-> _Lise Ders Kitapları icin Yuksek Hassasiyetli, Konu Duyarlı ve Hatasız Erişim Sistemi_
+> **Lise Müfredatı İçin Yüksek Performanslı Erişim Artırılmış Üretim (RAG) Motoru**
+> _Hibrit Arama, Katı Filtreleme ve Konuya Duyarlı Puanlama Mimarisi_
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![FAISS](https://img.shields.io/badge/FAISS-CPU-green)
-![SentenceTransformers](https://img.shields.io/badge/Models-MiniLM-orange)
+![FAISS](https://img.shields.io/badge/VectorDB-FAISS_CPU-green)
+![Model](https://img.shields.io/badge/Embedding-MiniLM_L12_v2-orange)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
-## Genel Bakis
+## 🏗️ Teknik Mimari ve Modeller
 
-**EduSum RAG**, egitim PDF'lerinin (Biyoloji, Fizik, Edebiyat vb.) karmasikligini yonetmek icin tasarlanmis ozel bir erisim motorudur. Siradan RAG sistemlerinin aksine **dokuman baglamini** anlar, **kati anahtar kelime filtrelemesi** uygular ve **sayisal alan iceriklerini** (Biyoloji/Fizik) alakasiz eslesmelere tercih eder.
+Bu kütüphane, **standart RAG sistemlerinin ötesine geçmek** için özel olarak tasarlanmış 3 katmanlı bir geri getirme (retrieval) mimarisi kullanır.
 
-Sistem, **bir anahtar kelime veritabanında varsa, embedding modeli basarisiz olsa bile bulunacagini** garanti eder.
+### 1. Vektör Modelleme (Embedding)
+- **Model:** `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
+- **Boyut (Dimensions):** 384
+- **Amaç:** Çok dilli (Türkçe odaklı) anlamsal benzerlik yakalama. "Hücre bölünmesi" sorgusunu "Mitoz" içeren paragraflarla eşleştirebilir.
 
----
+### 2. Vektör Veritabanı (Indexing)
+- **Teknoloji:** `FAISS (Facebook AI Similarity Search)`
+- **İndeks Tipi:** `IndexFlatIP` (Inner Product / Cosine Similarity).
+- **Avantajı:** Milyonlarca vektör arasında milisaniyeler içinde "Kaba Kuvvet" (Brute-Force) kesinliğinde arama yapar.
 
-## Temel Ozellikler
-
-### 1. Melez Arama Mimarisi (Hybrid Search)
-Semantik Aramanin hizi ile Kelime Bazli (Lexical) Aramanin kesinligini birlestiriyoruz.
-- **FAISS (IndexFlatIP):** Yuksek hizli kosinus benzerligi aramasi icin.
-- **Global Fallback Taramasi:** Eger semantik arama basarisiz olursa, sistem otomatik olarak tum veritabanini (5000+ parca) anahtar kelime eslesmeleri icin tarar. **Sifir veri kaybi garantisi.**
-
-### 2. Konu Agirlikli Puanlama
-Sistem hangi ders kitabinin onemli oldugunu bilir.
-- **Biyoloji/Fen Bonusu:** Biyoloji dosyalari icin `+0.5` Puan Artisi.
-- **Kimya/Fizik Bonusu:** `+0.3` Puan Artisi.
-- **Alakasiz Cezalar:** Edebiyat/Din Kulturu sonuclari, eger temel bilimsel terimleri icermiyorsa agir sekilde cezalandirilir (`* 0.2`).
-
-### 3. Kati Filtreleme ve Guclu Normalizasyon
-- **Anahtar Kelime Garantisi:** Kullanici "Kemosentez" ararsa, sonuclar *mutlaka* bu kelimeyi icermek zorundadir.
-- **Unicode Temizligi:** PDF kaynakli `KE\nMOSEN\nTEZ` gibi hatalari eslesme oncesinde NFKD normalizasyonu ile duzeltir.
+### 3. Hibrit Arama ve "Fail-Safe" Mekanizması
+Sadece vektör benzerliğine güvenmez.
+- **Layer 1 (Semantic):** FAISS ile en yakın 15-30 aday getirilir.
+- **Layer 2 (Lexical Guarantee):** Kullanıcının sorgusundaki kritik anahtar kelimeler (örn: "Kemosentez") adaylarda **aranır**.
+- **Layer 3 (Global Fallback):** Eğer Vektör araması kritik kelimeyi kaçırırsa (Embeddings drift), sistem otomatik olarak **tüm veritabanını** (Global Scan) tarar ve kelimenin geçtiği tüm parçaları manuel olarak bulur.
 
 ---
 
-## Mimari
+## ⚙️ Algoritmik Özellikler
 
-```mermaid
-graph TD
-    A[Kullanici Sorgusu] --> B(Normalizasyon);
-    B --> C{Anahtar Kelime Var mi?};
-    C -- Evet --> D[FAISS Aramasi];
-    C -- Hayir --> E[Sadece Semantik];
-    D --> F[Puanlama Motoru];
-    F --> G{Esik Deger Kontrolu};
-    G -- Gecerli --> H[Sonuc Listesi];
-    G -- Gecersiz --> I{Global Fallback?};
-    I -- Evet --> J[Tum DB Taramasi];
-    J --> H;
-    I -- Hayir --> K[Bos Sonuc];
-```
+### Konu Ağırlıklı Puanlama (Subject Weighted Scoring)
+Sıradan bir RAG "kelime benzerliğine" bakar. EduSum ise "Dersin Bağlamına" bakar.
+Bir Biyoloji sorusu sorulduğunda:
+- **Biyoloji** Kaynaklı Chunk: **+0.5 Puan** (Boost)
+- **Fen Bilgisi** Kaynaklı Chunk: **+0.3 Puan** (Boost)
+- **Edebiyat/Tarih** Kaynaklı Chunk: **x 0.2 Ceza** (Penalty - Eğer anahtar kelime yoksa)
 
-## Kurulum
+### Unicode ve Metin Normalizasyonu
+PDF kaynaklı bozuk metinler (`KE\nM O S E N\nTEZ`) özel bir `NFKD` + `Regex` boru hattı (pipeline) ile temizlenir, böylece arama motoru asla ıskalamaz.
+
+---
+
+## 📦 Kurulum
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## Kullanim
+## 💻 Kullanım
 
 ```python
 from src.system import RAGSystem
 
-# Baslat
+# Bellek içi (In-Memory) veya Diskten İndeks Yükleme
 rag = RAGSystem()
 
-# Arama
-results = rag.search("Kemosentez nedir?", top_k=3)
+# Sorgu
+sonuclar = rag.search("Kemosentez nedir?", top_k=3)
 
-for res in results:
-    print(f"Dokuman: {res['doc_id']} | Skor: {res['score']:.2f}")
-    print(res['chunk'])
+# Çıktı Analizi
+for res in sonuclar:
+    print(f"📄 Belge ID: {res['doc_id']}")
+    print(f"📊 Skor: {res['score']:.4f} (Raw + Bonus)")
+    print(f"📝 İçerik: {res['chunk'][:100]}...")
 ```
 
-## Proje Yapisi
-
-- `src/system.py`: Temel RAG motoru (Singleton).
-- `src/bulk_ingest.py`: PDF isleyici ve indeks olusturucu.
-- `faiss_store.index`: Vektor veritabani.
-
 ---
-*Egitim icin gelistirildi.*
+*EduSum Projesi'nin kalbidir.*
